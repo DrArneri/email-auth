@@ -3,13 +3,22 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { ConfigService } from '@nestjs/config';
 import { RegisterDto } from './dto/register.dto.js';
 import { hash } from 'argon2';
+import { createHash, randomBytes } from 'crypto';
+import { Mailer } from '@nestjs/mail';
+import ms, { StringValue } from 'ms'
+import { VerificationMail } from '../email/mails/verification.mail.js';
 
 @Injectable()
 export class AuthService {
+    EMAIL_VERIFICATION_TTL: string
+
     constructor(
         private readonly prismaService: PrismaService,
-        private readonly configService: ConfigService
-    ){}
+        private readonly configService: ConfigService,
+        private readonly mailer: Mailer
+    ){
+        this.EMAIL_VERIFICATION_TTL=configService.getOrThrow<string>('EMAIL_VERIFICATION_TTL')
+    }
 
     async register(dto: RegisterDto){
         const {name, email, password} = dto
@@ -27,14 +36,32 @@ export class AuthService {
                 email,
                 name,
                 password: await hash(password),
-                emailVerified: false
+                emailVerified: false,
             }
         })
 
-        return user
+        const token = this.emailTokenGenerator()
+
+        const emailToken = await this.prismaService.emailVerificationToken.create({
+            data: {
+                userId: user.id,
+                tokenHash: this.emailHashToken(token),
+                expiresAt: new Date(Date.now() + ms(this.EMAIL_VERIFICATION_TTL as StringValue))
+            }
+        })
+
+        this.mailer.send(VerificationMail, {
+            to: {name, address: email},
+            data: {name, token: token}
+        })
+        
     }
 
-    private generateTokens(){
-        
+    private emailTokenGenerator = () => {
+        return randomBytes(32).toString('hex')
+    }
+
+    private emailHashToken = (token: string) => {
+        return createHash('sha256').update(token).digest('hex')
     }
 }
