@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, Post } from '@nestjs/common';
+import { Body, Controller, Get, Header, Post, Query } from '@nestjs/common';
 import { AuthService } from './auth.service.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { Mailer } from '@nestjs/mail';
@@ -15,12 +15,8 @@ export class AuthController {
     return await this.authService.register(dto)
   }
 
-  @Get('welcome')
-  @Header('content-type', 'text/html; charset=utf-8')
-  async welcome() {
-    const message = await this.mailer.render(VerificationMail, {
-      data: { name: 'Aidar', token: 'test' },
-    });
-    return message.html;
+  @Post('verify-email')
+  async verify(@Query('token') token: string){
+    return  this.authService.verify(token)
   }
 }

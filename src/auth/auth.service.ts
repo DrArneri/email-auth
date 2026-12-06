@@ -1,4 +1,4 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ConfigService } from '@nestjs/config';
 import { RegisterDto } from './dto/register.dto.js';
@@ -55,7 +55,35 @@ export class AuthService {
             data: {name, token: token}
         })
         
+        return token
     }
+
+    async verify(token: string){
+        if (!token){
+            throw new BadRequestException('Token is reqiured!')
+        }
+
+        const record = await this.prismaService.emailVerificationToken.findUnique({
+            where: {tokenHash: this.emailHashToken(token)}
+        })
+
+        if (!record || record.expiresAt < new Date()){
+            throw new BadRequestException('Invalid or expired token!')
+        }
+
+        await this.prismaService.user.update({
+            where: {id: record.userId},
+            data: {emailVerified: true}
+        })
+
+        this.prismaService.emailVerificationToken.delete({
+            where: {id: record.id}
+        })
+
+
+        return 'Email verified!'
+    }
+
 
     private emailTokenGenerator = () => {
         return randomBytes(32).toString('hex')
