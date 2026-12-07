@@ -23,7 +23,7 @@ export class AuthService {
     JWT_ACCESS_SECRET: string
     JWT_REFRESH_SECRET: string
     DOMAIN: string
-
+    COOKIE_DOMAIN:string
 
     constructor(
         private readonly prismaService: PrismaService,
@@ -38,6 +38,7 @@ export class AuthService {
         this.JWT_ACCESS_SECRET=configService.getOrThrow<string>('JWT_ACCESS_SECRET')
         this.JWT_REFRESH_SECRET=configService.getOrThrow<string>('JWT_REFRESH_SECRET')
         this.DOMAIN=configService.getOrThrow<string>('DOMAIN')
+        this.COOKIE_DOMAIN=configService.getOrThrow<string>('COOKIE_DOMAIN')
    
     }
 
@@ -124,6 +125,7 @@ export class AuthService {
     }
 
     async refresh(req: Request, res: Response){
+        console.log('cookies:', req.cookies);
         const refreshToken = req.cookies['refreshToken']
 
         if (!refreshToken) {
@@ -202,10 +204,10 @@ export class AuthService {
     private saveCookies(res: Response, value: string, expires: Date){
         res.cookie('refreshToken', value, {
             httpOnly: true,
-            domain: this.DOMAIN,
+            domain: this.COOKIE_DOMAIN,
             expires,
             secure: isDev(this.configService),
-            sameSite: 'lax'
+            sameSite: 'lax',
         })
     }
 }

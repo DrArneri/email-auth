@@ -22,7 +22,7 @@ export class AuthController {
   }
 
   @Post('login')
-  async login(@Res({passthrough: true}) res: Response, dto: LoginDto){
+  async login(@Res({passthrough: true}) res: Response, @Body() dto: LoginDto){
     return await this.authService.login(res, dto)
   }
 
