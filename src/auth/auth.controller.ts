@@ -1,8 +1,9 @@
-import { Body, Controller, Get, Header, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Header, Post, Query, Req, Res } from '@nestjs/common';
 import { AuthService } from './auth.service.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { Mailer } from '@nestjs/mail';
-import { VerificationMail } from '../email/mails/verification.mail.js';
+import type { Response, Request } from 'express';
+import { LoginDto } from './dto/login.dto.js';
 
 @Controller('auth')
 export class AuthController {
@@ -18,5 +19,16 @@ export class AuthController {
   @Post('verify-email')
   async verify(@Query('token') token: string){
     return  this.authService.verify(token)
+  }
+
+  @Post('login')
+  async login(@Res({passthrough: true}) res: Response, dto: LoginDto){
+    return await this.authService.login(res, dto)
+  }
+
+
+  @Post('refresh')
+  async refresh(@Req() req: Request, @Res({passthrough: true}) res: Response){
+    return await this.authService.refresh(req, res)
   }
 }

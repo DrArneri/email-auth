@@ -16,6 +16,7 @@ model User {
   emailVerified Boolean 
 
   emailToken EmailVerificationToken?
+  refreshToken RefreshToken[]
 
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
@@ -25,7 +26,18 @@ model EmailVerificationToken {
   id String @id @default(uuid())
   tokenHash String @unique
   userId String @unique
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt    DateTime @default(now()) @map("created_at")
+}
+
+model RefreshToken {
+  id String @id @default(uuid())
+  tokenHash String @unique
   expiresAt DateTime
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId String 
   createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([userId])
 }

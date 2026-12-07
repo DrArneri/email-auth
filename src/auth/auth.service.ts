@@ -1,24 +1,46 @@
-import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ConfigService } from '@nestjs/config';
 import { RegisterDto } from './dto/register.dto.js';
-import { hash } from 'argon2';
-import { createHash, randomBytes } from 'crypto';
+import { hash, verify } from 'argon2';
 import { Mailer } from '@nestjs/mail';
 import ms, { StringValue } from 'ms'
 import { VerificationMail } from '../email/mails/verification.mail.js';
+import { LoginDto } from './dto/login.dto.js';
+import { JwtPayload } from './interfaces/jwt.payload.js';
+import { JwtService, JwtSignOptions } from '@nestjs/jwt';
+import { Response, Request } from 'express';
+import { isDev } from './utils/is-dev.util.js';
+import { hashTokenGenerator, createTokenHash } from './utils/tokenHashGenerator.util.js';
+
 
 @Injectable()
 export class AuthService {
+
     EMAIL_VERIFICATION_TTL: string
+    JWT_ACCESS_TOKEN_TTL: string
+    JWT_REFRESH_TOKEN_TTL: string
+    JWT_ACCESS_SECRET: string
+    JWT_REFRESH_SECRET: string
+    DOMAIN: string
+
 
     constructor(
         private readonly prismaService: PrismaService,
         private readonly configService: ConfigService,
-        private readonly mailer: Mailer
+        private readonly mailer: Mailer,
+        private readonly jwtService: JwtService
+
     ){
         this.EMAIL_VERIFICATION_TTL=configService.getOrThrow<string>('EMAIL_VERIFICATION_TTL')
+        this.JWT_ACCESS_TOKEN_TTL=configService.getOrThrow<string>('JWT_ACCESS_TOKEN_TTL')
+        this.JWT_REFRESH_TOKEN_TTL=configService.getOrThrow<string>('JWT_REFRESH_TOKEN_TTL')
+        this.JWT_ACCESS_SECRET=configService.getOrThrow<string>('JWT_ACCESS_SECRET')
+        this.JWT_REFRESH_SECRET=configService.getOrThrow<string>('JWT_REFRESH_SECRET')
+        this.DOMAIN=configService.getOrThrow<string>('DOMAIN')
+   
     }
+
 
     async register(dto: RegisterDto){
         const {name, email, password} = dto
@@ -40,12 +62,12 @@ export class AuthService {
             }
         })
 
-        const token = this.emailTokenGenerator()
+        const token = hashTokenGenerator()
 
         const emailToken = await this.prismaService.emailVerificationToken.create({
             data: {
                 userId: user.id,
-                tokenHash: this.emailHashToken(token),
+                tokenHash: createTokenHash(token),
                 expiresAt: new Date(Date.now() + ms(this.EMAIL_VERIFICATION_TTL as StringValue))
             }
         })
@@ -64,14 +86,14 @@ export class AuthService {
         }
 
         const record = await this.prismaService.emailVerificationToken.findUnique({
-            where: {tokenHash: this.emailHashToken(token)}
+            where: {tokenHash: createTokenHash(token)}
         })
 
         if (!record || record.expiresAt < new Date()){
             throw new BadRequestException('Invalid or expired token!')
         }
 
-        await this.prismaService.user.update({
+        const user = await this.prismaService.user.update({
             where: {id: record.userId},
             data: {emailVerified: true}
         })
@@ -79,17 +101,111 @@ export class AuthService {
         this.prismaService.emailVerificationToken.delete({
             where: {id: record.id}
         })
+        
+    }
 
+    async login(res: Response, dto: LoginDto){
+        const {email, password} = dto
 
-        return 'Email verified!'
+        const user = await this.prismaService.user.findUnique({
+            where: {email},
+            select: {emailVerified: true, password: true, id: true}
+        })
+
+        if(!user || !(await verify(user.password, password))){
+            throw new UnauthorizedException('Wrong credentials!')
+        }
+
+        if(!user.emailVerified){
+            throw new UnauthorizedException('Email is not verified!')
+        }
+
+        return await this.auth(res, user.id)
+    }
+
+    async refresh(req: Request, res: Response){
+        const refreshToken = req.cookies['refreshToken']
+
+        if (!refreshToken) {
+            throw new UnauthorizedException('User is not authorized!')
+        }
+
+        let payload: JwtPayload
+
+        try {
+            payload = await this.jwtService.verifyAsync(refreshToken, {
+            secret: this.JWT_REFRESH_SECRET,
+            algorithms: ['HS256'],
+        })
+        } catch(e){
+            throw new UnauthorizedException('User is not authorized')
+        }
+        
+        const refreshTokenHash = await this.prismaService.refreshToken.findUnique({
+            where: {tokenHash: createTokenHash(refreshToken)}
+        })
+
+        if (!refreshTokenHash || refreshTokenHash.expiresAt < new Date()){
+            throw new UnauthorizedException('Invalid or expired token!')
+        }
+
+        const {count} = await this.prismaService.refreshToken.deleteMany({
+            where: {tokenHash: createTokenHash(refreshToken),
+                    userId: payload.sub,
+                    expiresAt: {gt: new Date()}
+                }
+        })  // проверяем и отзываем старый refresh-токен и реалиузем ротацию.
+            // deleteMany вместо findUnique + delete - при параллельных запросах
+
+        if(count === 0){
+            throw new UnauthorizedException('User is not authorized')
+        }
+        
+        return await this.auth(res, payload.sub)
+    }
+
+    private async auth(res: Response, id: string){
+        const {accessToken, refreshToken} = await this.generateJwtTokens(id)
+
+        const saveRefreshToken = await this.prismaService.refreshToken.create({
+            data: {
+                userId: id,
+                tokenHash: createTokenHash(refreshToken),
+                expiresAt: new Date(Date.now() + ms(this.JWT_REFRESH_TOKEN_TTL as StringValue))
+            }
+        })
+        this.saveCookies(res, refreshToken, new Date(Date.now() + ms(this.JWT_REFRESH_TOKEN_TTL as StringValue)))
+        
+        return {accessToken}
     }
 
 
-    private emailTokenGenerator = () => {
-        return randomBytes(32).toString('hex')
+    private  generateJwtTokens = async (id: string) => {
+        const payload:JwtPayload = {sub: id}
+        
+        const accessToken = await this.jwtService.signAsync(payload, {
+            secret: this.JWT_ACCESS_SECRET,
+            expiresIn: this.JWT_ACCESS_TOKEN_TTL as JwtSignOptions['expiresIn'] 
+        })
+
+        const refreshToken = await this.jwtService.signAsync(payload, {
+            secret: this.JWT_REFRESH_SECRET,
+            expiresIn: this.JWT_REFRESH_TOKEN_TTL as JwtSignOptions['expiresIn'] 
+        })
+        
+        return {
+            accessToken, 
+            refreshToken
+        }
     }
 
-    private emailHashToken = (token: string) => {
-        return createHash('sha256').update(token).digest('hex')
+    private saveCookies(res: Response, value: string, expires: Date){
+        res.cookie('refreshToken', value, {
+            httpOnly: true,
+            domain: this.DOMAIN,
+            expires,
+            secure: isDev(this.configService),
+            sameSite: 'lax'
+        })
     }
 }
