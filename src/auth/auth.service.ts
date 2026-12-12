@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ConfigService } from '@nestjs/config';
 import { RegisterDto } from './dto/register.dto.js';
@@ -124,8 +124,20 @@ export class AuthService {
         return await this.auth(res, user.id)
     }
 
+    async logout(req: Request, res: Response){
+        const refreshToken = req.cookies['refreshToken']
+
+        if(refreshToken){
+            await this.prismaService.refreshToken.deleteMany({
+                where:{tokenHash: createTokenHash(refreshToken)}
+            })
+        }
+
+        res.clearCookie('refreshToken')
+
+    }
+
     async refresh(req: Request, res: Response){
-        console.log('cookies:', req.cookies);
         const refreshToken = req.cookies['refreshToken']
 
         if (!refreshToken) {
@@ -210,4 +222,22 @@ export class AuthService {
             sameSite: 'lax',
         })
     }
+
+   async validate(id: string){
+        const user = await this.prismaService.user.findUnique({
+            where: {id},
+            select: {id: true, name: true, email: true}
+        })
+
+        if(!user){
+            throw new NotFoundException('User was not found')
+        }
+
+        return user
+   }
+
+   getMe(req: Request){
+     return req.user
+   }
+
 }

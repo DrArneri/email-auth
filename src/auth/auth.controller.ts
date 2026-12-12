@@ -1,9 +1,13 @@
-import { Body, Controller, Get, Header, Post, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, Header, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { AuthService } from './auth.service.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { Mailer } from '@nestjs/mail';
 import type { Response, Request } from 'express';
 import { LoginDto } from './dto/login.dto.js';
+import { AuthGuard } from '@nestjs/passport';
+import { GetCurrentUser } from './decorators/get-current.decorator.js';
+import type { User } from '../generated/prisma/client.js';
+import { AccessGuard } from './guards/jwt-access.guard.js';
 
 @Controller('auth')
 export class AuthController {
@@ -30,5 +34,16 @@ export class AuthController {
   @Post('refresh')
   async refresh(@Req() req: Request, @Res({passthrough: true}) res: Response){
     return await this.authService.refresh(req, res)
+  }
+
+  @Post('logout')
+  async logout(@Req() req: Request, @Res({passthrough: true}) res: Response){
+    return await this.authService.logout(req, res)
+  }
+
+  @UseGuards(AccessGuard)
+  @Get('/me')
+  getMe(@GetCurrentUser() user: User){
+    return user
   }
 }
