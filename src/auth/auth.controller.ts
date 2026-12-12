@@ -4,10 +4,10 @@ import { RegisterDto } from './dto/register.dto.js';
 import { Mailer } from '@nestjs/mail';
 import type { Response, Request } from 'express';
 import { LoginDto } from './dto/login.dto.js';
-import { AuthGuard } from '@nestjs/passport';
 import { GetCurrentUser } from './decorators/get-current.decorator.js';
 import type { User } from '../generated/prisma/client.js';
 import { AccessGuard } from './guards/jwt-access.guard.js';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
 
 @Controller('auth')
 export class AuthController {
@@ -15,6 +15,7 @@ export class AuthController {
     private readonly mailer: Mailer
   ) {}
 
+  @Throttle({default: {ttl: 60_000, limit: 3}})
   @Post('register')
   async register(@Body() dto: RegisterDto){
     return await this.authService.register(dto)
@@ -25,11 +26,17 @@ export class AuthController {
     return  this.authService.verify(token)
   }
 
+  @Throttle({default: {ttl: 60_000, limit: 5}})
   @Post('login')
   async login(@Res({passthrough: true}) res: Response, @Body() dto: LoginDto){
     return await this.authService.login(res, dto)
   }
 
+  @SkipThrottle()
+  @Get('health')
+  health() {
+    return { status: 'ok' };
+  }
 
   @Post('refresh')
   async refresh(@Req() req: Request, @Res({passthrough: true}) res: Response){
@@ -41,6 +48,7 @@ export class AuthController {
     return await this.authService.logout(req, res)
   }
 
+  @Throttle({default: {ttl: 60_000, limit: 5}})
   @UseGuards(AccessGuard)
   @Get('/me')
   getMe(@GetCurrentUser() user: User){
