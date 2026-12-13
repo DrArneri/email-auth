@@ -8,6 +8,8 @@ import { GetCurrentUser } from './decorators/get-current.decorator.js';
 import type { User } from '../generated/prisma/client.js';
 import { AccessGuard } from './guards/jwt-access.guard.js';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
+import { ResetPasswordDto } from './dto/reset-password.dto.js';
+import { ForgotPasswordDto } from './dto/forgot-password.dto.js';
 
 @Controller('auth')
 export class AuthController {
@@ -53,5 +55,17 @@ export class AuthController {
   @Get('/me')
   getMe(@GetCurrentUser() user: User){
     return user
+  }
+
+  @Throttle({default: {ttl: 60_000, limit: 5}})
+  @Post('forgot-password')
+  async forgotPassword(@Body() dto: ForgotPasswordDto){
+    return await this.authService.forgotPassword(dto)
+  }
+
+  @Throttle({default: {ttl: 60_000, limit: 5}})
+  @Post('reset-password')
+  async resetPassword(@Res({ passthrough: true }) res:Response,@Body() dto: ResetPasswordDto){ // с passthrough @Res() используется только для cookie
+    return await this.authService.resetPassword(res, dto)
   }
 }

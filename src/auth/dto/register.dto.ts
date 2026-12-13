@@ -8,7 +8,7 @@ export class RegisterDto {
     name: string
 
     @IsEmail()
-    @IsString({message: 'Name should be a string!'})
+    @IsString({message: 'Email should be a string!'})
     @MaxLength(64)
     email: string
 

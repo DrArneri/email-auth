@@ -18,11 +18,21 @@ model User {
   emailToken EmailVerificationToken?
   refreshToken RefreshToken[]
 
+  passwordResetToken PasswordResetToken?
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 }
 
 model EmailVerificationToken {
+  id String @id @default(uuid())
+  tokenHash String @unique
+  userId String @unique
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt    DateTime @default(now()) @map("created_at")
+}
+
+model PasswordResetToken {
   id String @id @default(uuid())
   tokenHash String @unique
   userId String @unique

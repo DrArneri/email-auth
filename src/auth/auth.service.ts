@@ -12,6 +12,9 @@ import { JwtService, JwtSignOptions } from '@nestjs/jwt';
 import { Response, Request } from 'express';
 import { isDev } from './utils/is-dev.util.js';
 import { hashTokenGenerator, createTokenHash } from './utils/tokenHashGenerator.util.js';
+import { ResetPasswordMail } from '../email/mails/password-reset.mail.js';
+import { ResetPasswordDto } from './dto/reset-password.dto.js';
+import { ForgotPasswordDto } from './dto/forgot-password.dto.js';
 
 
 @Injectable()
@@ -24,6 +27,7 @@ export class AuthService {
     JWT_REFRESH_SECRET: string
     DOMAIN: string
     COOKIE_DOMAIN:string
+    APP_NAME: string
 
     constructor(
         private readonly prismaService: PrismaService,
@@ -39,7 +43,7 @@ export class AuthService {
         this.JWT_REFRESH_SECRET=configService.getOrThrow<string>('JWT_REFRESH_SECRET')
         this.DOMAIN=configService.getOrThrow<string>('DOMAIN')
         this.COOKIE_DOMAIN=configService.getOrThrow<string>('COOKIE_DOMAIN')
-   
+        this.APP_NAME = configService.getOrThrow<string>('APP_NAME')
     }
 
 
@@ -75,7 +79,7 @@ export class AuthService {
 
         this.mailer.send(VerificationMail, {
             to: {name, address: email},
-            data: {name, token: token}
+            data: {name, token: token, appName: this.APP_NAME}
         })
         
         return token
@@ -129,12 +133,94 @@ export class AuthService {
 
         if(refreshToken){
             await this.prismaService.refreshToken.deleteMany({
-                where:{tokenHash: createTokenHash(refreshToken)}
+                where:{
+                    tokenHash: createTokenHash(refreshToken),
+                }
             })
         }
 
         res.clearCookie('refreshToken')
 
+    }
+
+    async forgotPassword(dto: ForgotPasswordDto){
+        const {email} = dto
+
+        const user = await this.prismaService.user.findUnique({
+            where: {email},
+        })
+
+        if(!user){
+            throw new NotFoundException('The user was not found')
+        }
+
+        const token = hashTokenGenerator()
+
+        const data = {
+            tokenHash: createTokenHash(token),
+            expiresAt: new Date(Date.now() + ms(this.EMAIL_VERIFICATION_TTL as StringValue))
+        }
+
+        const passwordToken = await this.prismaService.passwordResetToken.upsert({
+            where: {userId: user.id},
+            create: {
+                userId: user.id,
+                ...data
+            },
+            update: data
+        })
+
+        this.mailer.send(ResetPasswordMail, {
+            to: {name: user.name, address: email},
+            data: {name: user.name, token: token, appName: this.APP_NAME}
+        })
+
+        return token
+    }
+
+    async resetPassword(res: Response, dto: ResetPasswordDto){
+        const {token, password} = dto
+        
+        if (!token){
+            throw new BadRequestException('Token is reqiured!')
+        }
+
+        const record = await this.prismaService.passwordResetToken.findUnique({
+            where: {tokenHash: createTokenHash(token)}
+        })
+
+        if (!record || record.expiresAt < new Date()){
+            throw new BadRequestException('Invalid or expired token!')
+        }
+
+        const hashedPassword = await hash(password)
+
+        await this.prismaService.$transaction(async (tx) => {
+            const {count} = await tx.passwordResetToken.deleteMany({
+                where: {id: record.id}
+            })
+
+            if (count === 0){
+                throw new BadRequestException('Invalid or expired token!')
+            }
+
+            await tx.passwordResetToken.deleteMany({
+                where: { userId: record.userId },
+            })
+
+            await tx.user.update({
+                where: {id: record.userId},
+                data: {password: hashedPassword}
+            })
+
+            await tx.refreshToken.deleteMany({
+                where: {userId: record.userId}
+            })
+        })
+        
+        res.clearCookie('refreshToken')
+
+        return { message: 'Password updated' }
     }
 
     async refresh(req: Request, res: Response){
