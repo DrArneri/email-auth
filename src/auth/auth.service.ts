@@ -77,12 +77,10 @@ export class AuthService {
             }
         })
 
-        this.mailer.send(VerificationMail, {
+        await this.mailer.send(VerificationMail, {
             to: {name, address: email},
             data: {name, token: token, appName: this.APP_NAME}
         })
-        
-        return token
     }
 
     async verify(token: string){
@@ -90,21 +88,28 @@ export class AuthService {
             throw new BadRequestException('Token is reqiured!')
         }
 
-        const record = await this.prismaService.emailVerificationToken.findUnique({
-            where: {tokenHash: createTokenHash(token)}
-        })
+        await this.prismaService.$transaction(async (tx) => {
 
-        if (!record || record.expiresAt < new Date()){
-            throw new BadRequestException('Invalid or expired token!')
-        }
+            const record = await tx.emailVerificationToken.findUnique({
+                where: {tokenHash: createTokenHash(token)}
+            })
 
-        const user = await this.prismaService.user.update({
-            where: {id: record.userId},
-            data: {emailVerified: true}
-        })
+            if (!record || record.expiresAt < new Date()){
+                throw new BadRequestException('Invalid or expired token!')
+            }
 
-        this.prismaService.emailVerificationToken.delete({
-            where: {id: record.id}
+            const {count} =  await tx.emailVerificationToken.deleteMany({
+                where: {id: record.id, expiresAt: {gt: new Date()}}
+            })
+
+            if (count === 0) {
+                throw new BadRequestException('Invalid or expired token!');
+            }
+
+            const user = await tx.user.update({
+                where: {id: record.userId},
+                data: {emailVerified: true}
+            })
         })
         
     }
@@ -151,7 +156,9 @@ export class AuthService {
         })
 
         if(!user){
-            throw new NotFoundException('The user was not found')
+             return {
+                message: 'If an account with this email exists, a password reset link has been sent.',
+            };
         }
 
         const token = hashTokenGenerator()
@@ -170,12 +177,14 @@ export class AuthService {
             update: data
         })
 
-        this.mailer.send(ResetPasswordMail, {
+        await this.mailer.send(ResetPasswordMail, {
             to: {name: user.name, address: email},
             data: {name: user.name, token: token, appName: this.APP_NAME}
         })
 
-        return token
+        return {
+            message: 'If an account with this email exists, a password reset link has been sent.',
+        };
     }
 
     async resetPassword(res: Response, dto: ResetPasswordDto){
@@ -229,14 +238,24 @@ export class AuthService {
         if (!refreshToken) {
             throw new UnauthorizedException('User is not authorized!')
         }
-
+    
         let payload: JwtPayload
 
         try {
             payload = await this.jwtService.verifyAsync(refreshToken, {
-            secret: this.JWT_REFRESH_SECRET,
-            algorithms: ['HS256'],
-        })
+                secret: this.JWT_REFRESH_SECRET,
+                algorithms: ['HS256'],
+            })
+
+              const user = await this.prismaService.user.findUnique({
+                where: {id: payload.sub, emailVerified: true}
+            })
+
+            if (!user) {
+                throw new UnauthorizedException('User is not authorized!')
+            }
+
+
         } catch(e){
             throw new UnauthorizedException('User is not authorized')
         }
