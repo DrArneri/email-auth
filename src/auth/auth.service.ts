@@ -28,7 +28,7 @@ export class AuthService {
     DOMAIN: string
     COOKIE_DOMAIN:string
     APP_NAME: string
-
+    PASSWORD_RESET_TTL: string
     constructor(
         private readonly prismaService: PrismaService,
         private readonly configService: ConfigService,
@@ -44,6 +44,7 @@ export class AuthService {
         this.DOMAIN=configService.getOrThrow<string>('DOMAIN')
         this.COOKIE_DOMAIN=configService.getOrThrow<string>('COOKIE_DOMAIN')
         this.APP_NAME = configService.getOrThrow<string>('APP_NAME')
+        this.PASSWORD_RESET_TTL = configService.getOrThrow<string>('PASSWORD_RESET_TTL')
     }
 
 
@@ -144,7 +145,7 @@ export class AuthService {
             })
         }
 
-        res.clearCookie('refreshToken')
+        res.clearCookie('refreshToken', {domain: this.COOKIE_DOMAIN})
 
     }
 
@@ -165,7 +166,7 @@ export class AuthService {
 
         const data = {
             tokenHash: createTokenHash(token),
-            expiresAt: new Date(Date.now() + ms(this.EMAIL_VERIFICATION_TTL as StringValue))
+            expiresAt: new Date(Date.now() + ms(this.PASSWORD_RESET_TTL as StringValue))
         }
 
         const passwordToken = await this.prismaService.passwordResetToken.upsert({
@@ -286,14 +287,22 @@ export class AuthService {
     private async auth(res: Response, id: string){
         const {accessToken, refreshToken} = await this.generateJwtTokens(id)
 
-        const saveRefreshToken = await this.prismaService.refreshToken.create({
+        await this.prismaService.refreshToken.create({
             data: {
                 userId: id,
                 tokenHash: createTokenHash(refreshToken),
                 expiresAt: new Date(Date.now() + ms(this.JWT_REFRESH_TOKEN_TTL as StringValue))
             }
         })
-        this.saveCookies(res, refreshToken, new Date(Date.now() + ms(this.JWT_REFRESH_TOKEN_TTL as StringValue)))
+
+        try {
+            this.saveCookies(res, refreshToken, new Date(Date.now() + ms(this.JWT_REFRESH_TOKEN_TTL as StringValue)))
+        } catch(e){
+            await this.prismaService.refreshToken.deleteMany({
+                where: {tokenHash: createTokenHash(refreshToken)}
+            })
+        }
+
         
         return {accessToken}
     }
